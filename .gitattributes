@@ -1,0 +1,4 @@
+# Enforce Linguist language classification for CUDA
+*.cu linguist-language=Cuda
+*.sh linguist-language=Shell
+*.py linguist-language=Python

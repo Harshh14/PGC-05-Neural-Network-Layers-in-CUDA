@@ -1,0 +1,16 @@
+# Compiled Executables and Object Files
+*.exe
+*.o
+*.obj
+*.out
+*.exp
+*.lib
+neural_network.exe
+
+# Python Cache
+__pycache__/
+*.pyc
+
+# Operating System Files
+.DS_Store
+Thumbs.db
