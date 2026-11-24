@@ -1037,94 +1037,7 @@ Dual-panel comparative dashboard summarizing both latency metrics and speedup mu
 
 ---
 
-## 11. Deep-Dive Technical Analysis
-
-### 11.1 Kernel-Only Compute vs End-to-End Speedup
-Speedup is defined across two measurement scopes:
-
-1. **Kernel-Only Speedup:**
-   $$\text{Speedup}_{\text{kernel}} = \frac{T_{\text{CPU}}}{T_{\text{GPU, kernel}}} = \frac{0.940300\text{ ms}}{0.032126\text{ ms}} = \mathbf{29.27\times}$$
-   *Significance:* Demonstrates the raw computational power of the GPU's thousands of streaming multiprocessors executing matrix multiplications and activation kernels in parallel.
-
-2. **End-to-End System Speedup:**
-   $$\text{Speedup}_{\text{E2E}} = \frac{T_{\text{CPU}}}{T_{\text{GPU, E2E}}} = \frac{0.940300\text{ ms}}{0.123470\text{ ms}} = \mathbf{7.62\times}$$
-   *Significance:* Reflects real-world pipeline performance where data must cross the host-device PCIe boundary. Even with bus latency included, GPU acceleration yields more than $7.6\times$ faster throughput.
-
-### 11.2 The PCIe Bus Transfer Bottleneck
-- In forward pass inference, the volume of data transferred includes:
-  - Input batch: $256 \times 128 \times 4\text{ bytes} = 131,072\text{ bytes}$
-  - Weights & biases: $(128 \times 64 + 64 + 64 \times 10 + 10) \times 4\text{ bytes} = 35,624\text{ bytes}$
-  - Output batch: $256 \times 10 \times 4\text{ bytes} = 10,240\text{ bytes}$
-  - Total transferred per iteration: $\approx 176.9\text{ KB}$
-- Because $176.9$ KB is relatively small, PCIe transfer latency is dominated by **fixed driver invocation overhead and PCIe packet initialization**, rather than peak bus bandwidth saturation.
-- Data transfer accounts for **74.0%** of total execution time on the RTX 5060 Ti. In production inference servers, weights remain pinned in device VRAM across millions of requests, eliminating repetitive weight transfers and elevating effective speedup toward the **29.27x** compute ceiling.
-
-### 11.3 Memory Access Patterns & Thread Coalescing
-- In `matMulBiasKernel`, threads within a warp have identical `threadIdx.y` and consecutive `threadIdx.x` values.
-- Consecutive threads access consecutive columns: $B[k \times N + \text{col}]$ and write to $C[\text{row} \times N + \text{col}]$.
-- This achieves **coalesced global memory transactions**, allowing 32 threads in a warp to service memory accesses in a single 128-byte memory transaction.
-
-### 11.4 Dual-Clock Precision Timing Methodology
-- **CPU Time:** Uses `std::chrono::high_resolution_clock`, averaging over $20$ continuous runs to eliminate OS scheduling jitter.
-- **GPU Kernel Time:** Uses hardware-level CUDA events (`cudaEventCreate`, `cudaEventRecord`, `cudaEventElapsedTime`). CUDA events record timestamps directly on the GPU command stream, providing sub-microsecond precision unaffected by host CPU context switching.
-- **Warm-Up Execution:** The first CUDA kernel launch incurs driver context initialization, page-table configuration, and code module loading. Running a single untimed forward pass prior to benchmark measurement eliminates initialization skew.
-
----
-
-## 12. Viva-Voce Questions & Comprehensive Answers
-
-#### 1. What is a CUDA kernel?
-A CUDA kernel is a function executed on the GPU device, designated by the `__global__` execution space qualifier. When invoked from host code, a kernel is executed concurrently across thousands of parallel threads organized into thread blocks and a grid.
-
-#### 2. What is the difference between host and device memory?
-Host memory refers to system RAM accessible by the CPU, whereas device memory refers to high-bandwidth on-board DRAM (VRAM) physically located on the GPU. The two memories occupy separate physical address spaces and data must be explicitly transferred across the PCIe bus using `cudaMemcpy`.
-
-#### 3. What do `blockIdx`, `blockDim`, and `threadIdx` represent?
-- `threadIdx`: A built-in 3D vector (`x`, `y`, `z`) specifying the unique coordinate of a thread within its thread block.
-- `blockDim`: A built-in 3D vector specifying the size (number of threads per dimension) of a thread block.
-- `blockIdx`: A built-in 3D vector specifying the coordinate of a block within the execution grid.
-
-#### 4. Why is a boundary check required in a CUDA kernel?
-CUDA thread grids are launched in multiples of the block dimensions (e.g., multiples of 16 or 256). When array or matrix dimensions are not exact multiples of the block size, total threads exceed the data bounds. Boundary checks (`if (row < M && col < N)`) prevent out-of-bounds memory accesses and memory corruption.
-
-#### 5. What is matrix multiplication with bias?
-In neural networks, matrix multiplication with bias computes $C = A \times B + b$, where input activations $A$ are multiplied by weight matrix $B$, and a 1D bias vector $b$ is broadcast and added across all batch rows.
-
-#### 6. Define ReLU and sigmoid.
-- **ReLU (Rectified Linear Unit):** An activation function defined as $f(x) = \max(0, x)$, preserving positive activations while setting negative activations to zero.
-- **Sigmoid:** A smooth, S-shaped activation function defined as $\sigma(x) = \frac{1}{1 + e^{-x}}$, mapping input values to the range $(0, 1)$.
-
-#### 7. What is a forward pass?
-A forward pass (inference) is the computation that transforms input features through successive neural network layers—applying linear transformations (weights and biases) followed by non-linear activation functions—to generate predictions without calculating loss or weight gradients.
-
-#### 8. Does this experiment train the neural network?
-No. This experiment implements forward inference only. There is no loss function, backward pass (backpropagation), gradient calculation, or weight optimization.
-
-#### 9. Why are CUDA events used for kernel timing?
-Host clocks (`std::chrono`) measure CPU time and cannot accurately profile asynchronous GPU execution without aggressive CPU-GPU synchronization. CUDA events (`cudaEventRecord`) insert timestamp markers directly into the GPU execution stream, measuring pure GPU execution time with sub-microsecond hardware precision.
-
-#### 10. What is the difference between kernel-only and end-to-end timing?
-- **Kernel-Only Timing:** Measures the isolated execution time of CUDA kernels executing on GPU streaming multiprocessors, assuming data already resides in VRAM.
-- **End-to-End Timing:** Measures total wall-clock time including host-to-device memory copies, kernel launches, stream synchronization, and device-to-host result copies.
-
-#### 11. Why can GPU data-transfer overhead reduce speedup?
-The PCIe interconnect bus has significantly lower bandwidth (e.g., $16 - 32$ GB/s on PCIe 4.0) compared to internal GPU VRAM bandwidth (hundreds of GB/s to TB/s). For smaller tensors, the time required to copy data across PCIe often exceeds the compute time on the GPU, lowering end-to-end speedup.
-
-#### 12. How is maximum absolute output difference calculated?
-It is calculated by taking the absolute difference between CPU and GPU output values for each element $i$, and finding the maximum value across the entire tensor: $\max_i |\text{CPU}[i] - \text{GPU}[i]|$.
-
-#### 13. Why might CPU and GPU floating-point results differ slightly?
-CPUs and GPUs may execute floating-point operations in different associativity orders or utilize fused multiply-add (FMA) instructions with different rounding modes. In our experiment, strict precision alignment yielded an absolute difference of $0.000000$, well within the $10^{-4}$ tolerance.
-
-#### 14. What does a speedup of 29.27x mean?
-A speedup of $29.27\times$ means that the GPU compute kernel executes $29.27$ times faster than the sequential single-threaded CPU implementation performing the exact same mathematical computations.
-
-#### 15. Why is the GPU warmed up before timing?
-The first kernel launch in a CUDA application incurs one-time driver initialization overhead, including CUDA context creation, GPU power-state transitions, and module loading. A warm-up pass absorbs this latency, ensuring benchmark timings reflect steady-state operational performance.
-
----
-
-## 13. Conclusion
+## 11. Conclusion
 
 In this experiment, custom CUDA kernels for **matrix multiplication with bias**, **ReLU activation**, and **Sigmoid activation** were successfully implemented, verified, and combined into a complete two-layer neural-network forward-pass inference pipeline.
 
@@ -1136,7 +1049,7 @@ In this experiment, custom CUDA kernels for **matrix multiplication with bias**,
 
 ---
 
-## 14. Repository File Structure
+## 12. Repository File Structure
 
 ```text
 PGC-05-Neural-Network-Layers-in-CUDA/
