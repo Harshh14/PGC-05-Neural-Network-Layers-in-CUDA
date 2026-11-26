@@ -3,11 +3,11 @@
 > **Course:** Parallel and GPU Computing (PGC) / Cloud & GPU Computing Laboratory  
 > **Experiment No.:** 05  
 > **Experiment Title:** Neural Network Layers in CUDA  
-> **Author:** OMKAR S MAHENDRAKAR  
-> **USN:** `01FE5BCI703`  
+> **Author:** HARSH G HEBLI  
+> **USN:** `01FE25BCI707`  
 > **Institution:** KLE Technological University  
 > **Platform:** Windows 11 64-bit, NVIDIA GeForce RTX 5060 Ti (16 GB), CUDA Toolkit 13.5, Visual Studio Build Tools 2026 (MSVC v143)  
-> **Repository:** [PGC-05-Neural-Network-Layers-in-CUDA](https://github.com/omkarmahendrakar420/PGC-05-Neural-Network-Layers-in-CUDA)
+> **Repository:** [PGC-05-Neural-Network-Layers-in-CUDA](https://github.com/Harshh14/PGC-05-Neural-Network-Layers-in-CUDA)
 
 ---
 
